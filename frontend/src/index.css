@@ -1,0 +1,30 @@
+@import url('https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --ink: #0b0d0c;
+  --green: #14532d;
+  --green-dark: #0f4023;
+  --green-tint: #e6f2ea;
+  --line: #dde4df;
+  --panel: #f4f7f5;
+  --muted: #46534b;
+  --amber: #7a4a00;
+  --amber-tint: #fff1d6;
+  --red: #a61b1b;
+  --red-tint: #fdeaea;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; min-height: 100%; }
+body {
+  background: #fff;
+  color: var(--ink);
+  font-family: 'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+h1, h2, h3 { margin: 0; line-height: 1.2; font-weight: 800; }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -1,0 +1,143 @@
+{
+  "name": "branch_master",
+  "version": 1,
+  "fields": [
+    {
+      "name": "branch_id",
+      "label": "Branch ID",
+      "type": "string",
+      "required": true,
+      "pattern": "^BR\\d{4}$",
+      "transform": "upper",
+      "aliases": [
+        "branch code",
+        "branch no",
+        "branch number"
+      ],
+      "hint": "BR followed by 4 digits, e.g. BR0042",
+      "example": "BR0042"
+    },
+    {
+      "name": "branch_name",
+      "label": "Branch name",
+      "type": "string",
+      "required": true,
+      "min_len": 3,
+      "aliases": [
+        "name of branch"
+      ],
+      "hint": "Full branch name",
+      "example": "Bhopal MP Nagar"
+    },
+    {
+      "name": "branch_type",
+      "label": "Branch type",
+      "type": "string",
+      "required": true,
+      "enum": [
+        "HEAD",
+        "REGIONAL",
+        "SUB"
+      ],
+      "transform": "upper",
+      "aliases": [
+        "type"
+      ],
+      "hint": "One of HEAD, REGIONAL, SUB",
+      "example": "SUB"
+    },
+    {
+      "name": "address_line1",
+      "label": "Address",
+      "type": "string",
+      "required": true,
+      "aliases": [
+        "address",
+        "address line 1"
+      ],
+      "hint": "Street and building",
+      "example": "12 Zone 1, MP Nagar"
+    },
+    {
+      "name": "city",
+      "label": "City",
+      "type": "string",
+      "required": true,
+      "hint": "City name",
+      "example": "Bhopal"
+    },
+    {
+      "name": "state",
+      "label": "State",
+      "type": "string",
+      "required": true,
+      "hint": "State name",
+      "example": "Madhya Pradesh"
+    },
+    {
+      "name": "pincode",
+      "label": "PIN code",
+      "type": "string",
+      "required": true,
+      "pattern": "^\\d{6}$",
+      "aliases": [
+        "pin",
+        "zip",
+        "postal code"
+      ],
+      "hint": "6 digits",
+      "example": "462011"
+    },
+    {
+      "name": "gstin",
+      "label": "GSTIN",
+      "type": "string",
+      "required": false,
+      "pattern": "^\\d{2}[A-Z]{5}\\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$",
+      "transform": "upper",
+      "aliases": [
+        "gst",
+        "gst number"
+      ],
+      "hint": "15 character GSTIN (optional)",
+      "example": "23ABCDE1234F1Z5"
+    },
+    {
+      "name": "contact_email",
+      "label": "Contact email",
+      "type": "email",
+      "required": true,
+      "aliases": [
+        "email"
+      ],
+      "hint": "name@company.com",
+      "example": "bhopal@acme.com"
+    },
+    {
+      "name": "contact_phone",
+      "label": "Contact phone",
+      "type": "string",
+      "required": true,
+      "pattern": "^[6-9]\\d{9}$",
+      "transform": "phone_in",
+      "aliases": [
+        "phone",
+        "mobile"
+      ],
+      "hint": "10 digit Indian mobile number",
+      "example": "9876543210"
+    },
+    {
+      "name": "opening_date",
+      "label": "Opening date",
+      "type": "date",
+      "required": true,
+      "aliases": [
+        "open date",
+        "date of opening"
+      ],
+      "hint": "YYYY-MM-DD or DD-MM-YYYY",
+      "example": "2027-01-15"
+    }
+  ]
+}
