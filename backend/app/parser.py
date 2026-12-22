@@ -6,6 +6,7 @@ import json
 import re
 
 from .email_io import InboundEmail
+from .headers import match_headers, match_one
 from .llm import llm_extract
 
 QUOTE_CUT = re.compile(r"^(on .+ wrote:|-{2,}\s*original message|from:\s.+)$", re.I)
@@ -33,8 +34,9 @@ def _from_body(text: str, amap: dict) -> dict:
         if line.lstrip().startswith(">"):
             continue
         m = LINE_RE.match(line)
-        if m and _norm(m.group(1)) in amap:
-            out[amap[_norm(m.group(1))]] = m.group(2)
+        field = match_one(m.group(1), amap) if m else None
+        if field:
+            out[field] = m.group(2)
     return out
 
 
@@ -51,11 +53,8 @@ def _cell(v) -> str:
 
 
 def _row_to_fields(row: dict, amap: dict) -> dict:
-    return {
-        amap[_norm(str(k))]: _cell(v)
-        for k, v in row.items()
-        if k is not None and _norm(str(k)) in amap and v not in (None, "")
-    }
+    mapping = match_headers([str(k) for k in row if k is not None], amap)
+    return {mapping[str(k)]: _cell(v) for k, v in row.items() if str(k) in mapping and v not in (None, "")}
 
 
 def rows_from_file(name: str, payload: bytes, amap: dict) -> list[dict]:

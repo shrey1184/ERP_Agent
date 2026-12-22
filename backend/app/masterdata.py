@@ -13,6 +13,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 
 from .config import settings
+from .headers import match_headers, norm
 
 KINDS = ("core", "branches", "designations")
 MAX_ROWS = 5000
@@ -64,25 +65,39 @@ def spec() -> dict:
     }
 
 
+def _alias_map(kind: str) -> dict[str, str]:
+    """Names and aliases for one file, from the 'Field' and 'Aliases' columns of Field Rules."""
+    out = {}
+    for rule in spec()["fields"]:
+        if rule["File"] == kind:
+            for name in [rule["Field"], *rule.get("Aliases", "").split(",")]:
+                if norm(name):
+                    out[norm(name)] = rule["Field"]
+    return out
+
+
 def read_file(name: str, payload: bytes) -> tuple[str, dict] | None:
-    """(kind, {name, columns, rows}) if this is one of the three files, else None."""
+    """(kind, {name, columns, rows, renamed}) if this is one of the three files, else None."""
     if not name.lower().endswith(".xlsx"):
         return None
     try:
         wb = load_workbook(io.BytesIO(payload), read_only=True, data_only=True)
-        header = {_cell(h) for h in next(wb.active.iter_rows(values_only=True), [])}
+        header = [_cell(h) for h in next(wb.active.iter_rows(values_only=True), [])]
     except Exception:
         return None
-    if {"emp_id", "designation_code"} <= header:
-        kind = "designations"
-    elif {"emp_id", "first_name"} <= header:
-        kind = "core"
-    elif {"branch_id", "dept_id"} <= header and "emp_id" not in header:
-        kind = "branches"
+    for kind in ("designations", "core", "branches"):
+        mapping = match_headers([h for h in header if h], _alias_map(kind))
+        found = set(mapping.values())
+        if ((kind == "designations" and {"emp_id", "designation_code"} <= found)
+                or (kind == "core" and {"emp_id", "first_name"} <= found)
+                or (kind == "branches" and {"branch_id", "dept_id"} <= found and "emp_id" not in map(norm, header))):
+            break
     else:
         return None
     columns, rows = _sheet(wb.active)
-    return kind, {"name": name, "columns": columns, "rows": rows}
+    rows = [{mapping.get(k, k): v for k, v in r.items()} for r in rows]
+    renamed = {h: f for h, f in mapping.items() if h != f}
+    return kind, {"name": name, "columns": [mapping.get(c, c) for c in columns], "rows": rows, "renamed": renamed}
 
 
 def _issue(rule: str, file: dict, row: dict | None, field: str, problem: str) -> dict:

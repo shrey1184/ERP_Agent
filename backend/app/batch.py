@@ -40,6 +40,9 @@ def receive(db: Session, sub: Submission | None, client_email: str, subject: str
     sub.staged = False
     db.commit()
     log(db, sub, "received", "Files: " + (", ".join(f["name"] for f in files.values()) or "none"))
+    for f in files.values():
+        if f.get("renamed"):
+            log(db, sub, "columns_matched", f"{f['name']}: " + ", ".join(f"{a} read as {b}" for a, b in f["renamed"].items()))
     return sub
 
 

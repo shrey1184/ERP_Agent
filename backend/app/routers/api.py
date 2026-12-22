@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import batch, masterdata
+from .. import batch, masterdata, view
 from ..auth import auth_required, current_user, make_token, require_login
 from ..config import settings
 from ..db import get_db
@@ -41,6 +41,7 @@ def sub_out(s: Submission, events: bool = False) -> dict:
         "created_at": iso(s.created_at), "updated_at": iso(s.updated_at),
     }
     if events:
+        d["view"] = view.build(s)
         d["events"] = [{"id": e.id, "kind": e.kind, "detail": e.detail, "ts": iso(e.ts)} for e in s.events]
     return d
 
