@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import { FieldTable, PageHead, Pipeline, StatusPill, fmtTime } from '../components'
+import { FieldTable, PageHead, Pipeline, StatusPill, fmtTime, isException } from '../components'
 
 const FILTERS = [
-  ['ALL', 'All'],
-  ['AWAITING_CLIENT', 'Waiting on client'],
-  ['ESCALATED', 'Needs a person'],
-  ['UPLOADED', 'In ERP'],
+  ['all', 'All', () => true, 'Inbox', 'Every branch request, with what was received and what the agent did about it.'],
+  ['waiting', 'Waiting on client', (s) => s.status === 'AWAITING_CLIENT', 'Waiting on clients', 'Requests where the agent has asked the client for more details.'],
+  ['exceptions', 'Needs a person', isException, 'Exception desk', 'Requests the agent could not finish by itself.'],
+  ['done', 'In ERP', (s) => s.status === 'UPLOADED', 'Inbox', 'Requests that are now in the ERP.'],
 ]
 
 function CasePanel({ id, template, onChanged }) {
@@ -34,9 +34,13 @@ function CasePanel({ id, template, onChanged }) {
 
       <Pipeline status={sub.status} />
 
-      {sub.status === 'ESCALATED' && (
+      {isException(sub) && (
         <div className="notice">
-          <span>The client hasn’t fixed everything after several emails. Fix the data with them, then try again.</span>
+          <span>
+            {sub.status === 'FAILED'
+              ? 'Something went wrong while processing this request. The reason is in the activity list below. Fix it, then try again.'
+              : 'The client hasn’t fixed everything after several emails. Fix the data with them, then try again.'}
+          </span>
           <button className="btn" onClick={() => api.rerun(sub.id).then(() => { load(); onChanged() })}>Try again</button>
         </div>
       )}
@@ -59,25 +63,24 @@ function CasePanel({ id, template, onChanged }) {
   )
 }
 
-export default function Inbox({ items, selectedId, onSelect, template, onChanged }) {
-  const [filter, setFilter] = useState('ALL')
-  const shown = filter === 'ALL' ? items : items.filter((i) => i.status === filter)
-  const n = (k) => (k === 'ALL' ? items.length : items.filter((i) => i.status === k).length)
+export default function Inbox({ items, selectedId, onSelect, template, onChanged, sub, go }) {
+  const current = FILTERS.find((f) => f[0] === sub) ?? FILTERS[0]
+  const shown = items.filter(current[2])
 
   return (
     <>
-      <PageHead title="Inbox" sub="Every branch request, with what was received and what the agent did about it." />
+      <PageHead title={current[3]} sub={current[4]} />
       <div className="chips" role="tablist">
-        {FILTERS.map(([k, label]) => (
-          <button key={k} className={`chip ${filter === k ? 'is-on' : ''}`} onClick={() => setFilter(k)}>
-            {label} <span className="chip-n">{n(k)}</span>
+        {FILTERS.map(([k, label, pred]) => (
+          <button key={k} className={`chip ${current[0] === k ? 'is-on' : ''}`} onClick={() => go(`inbox/${k}`)}>
+            {label} <span className="chip-n">{items.filter(pred).length}</span>
           </button>
         ))}
       </div>
 
       <div className="split">
         <aside className="panel list-panel">
-          {!shown.length && <p className="empty">No requests here. Use Import to add some.</p>}
+          {!shown.length && <p className="empty">No requests here.</p>}
           <ul className="list">
             {shown.map((s) => (
               <li key={s.id}>

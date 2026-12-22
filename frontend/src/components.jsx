@@ -1,4 +1,16 @@
+import { createContext, useContext, useState } from 'react'
+import { api } from './api'
+
 const ICONS = {
+  alert: <><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></>,
+  file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>,
+  edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>,
+  list: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />,
+  check: <path d="M20 6L9 17l-5-5" />,
+  server: <><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 8h.01M7 17h.01" /></>,
+  chevron: <path d="M9 6l6 6-6 6" />,
   overview: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>,
   inbox: <><path d="M22 12h-6l-2 3h-4l-2-3H2" /><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z" /></>,
   import: <><path d="M12 16V4" /><path d="M7 9l5-5 5 5" /><path d="M4 20h16" /></>,
@@ -8,9 +20,9 @@ const ICONS = {
   template: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h6" /></>,
 }
 
-export function Icon({ name }) {
+export function Icon({ name, className = '' }) {
   return (
-    <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+    <svg className={`icon ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {ICONS[name]}
     </svg>
@@ -56,10 +68,14 @@ export function Pipeline({ status }) {
   )
 }
 
+export const RouteContext = createContext({ eyebrow: '' })
+
 export function PageHead({ title, sub, children }) {
+  const { eyebrow } = useContext(RouteContext)
   return (
     <header className="page-head">
       <div>
+        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
         <h1>{title}</h1>
         {sub && <p className="sub">{sub}</p>}
       </div>
@@ -107,4 +123,27 @@ export function downloadCsv(filename, header, rows) {
   const a = Object.assign(document.createElement('a'), { href: url, download: filename })
   a.click()
   URL.revokeObjectURL(url)
+}
+
+export const isException = (s) => ['ESCALATED', 'FAILED'].includes(s.status)
+
+/** "Check inbox now" with its own result message. Only shown when a real mailbox is connected. */
+export function PollButton({ live, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  if (!live) return null
+  const run = async () => {
+    setBusy(true); setMsg('')
+    try {
+      const r = await api.poll()
+      setMsg(`${r.fetched} new email${r.fetched === 1 ? '' : 's'} processed`)
+      onDone?.()
+    } catch (e) { setMsg(e.message) } finally { setBusy(false) }
+  }
+  return (
+    <span className="poll">
+      <button className="btn btn-primary" disabled={busy} onClick={run}>{busy ? 'Checking…' : 'Check inbox now'}</button>
+      {msg && <span className="strong">{msg}</span>}
+    </span>
+  )
 }

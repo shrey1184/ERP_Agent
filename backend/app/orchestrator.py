@@ -2,13 +2,14 @@
 import re
 import secrets
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import SessionLocal
-from .email_io import InboundEmail, fetch_unseen
+from .email_io import InboundEmail, poll_mailbox
 from .graph import run_graph
 from .models import ProcessedMessage, Status, Submission
 from .parser import extract_fields
@@ -19,8 +20,25 @@ REF_RE = re.compile(r"REF-([A-Z0-9]{8})")
 
 
 def _sender_allowed(sender: str) -> bool:
-    allowed = settings.allowed_domains
-    return not allowed or sender.split("@")[-1].lower() in allowed
+    sender = sender.lower()
+    own = {settings.imap_user.lower(), settings.from_address.lower()} - {""}
+    if sender in own:
+        return False                      # never answer ourselves (mail loops)
+    addresses, domains = settings.allowed_sender_list, settings.allowed_domains
+    if not addresses and not domains:
+        return settings.email_mode == "mock"   # live mode needs an allow-list
+    return sender in addresses or sender.split("@")[-1] in domains
+
+
+def run_safe(db: Session, sub: Submission) -> None:
+    """Run the workflow; if a tool blows up (SMTP login, ERP down...) the case shows as FAILED instead of vanishing."""
+    try:
+        run_graph(db, sub)
+    except Exception as e:
+        db.rollback()
+        sub.status = Status.FAILED
+        db.commit()
+        log(db, sub, "error", f"{type(e).__name__}: {e}")
 
 
 def _find_submission(db: Session, mail: InboundEmail) -> Submission | None:
@@ -43,7 +61,7 @@ def create_case(db: Session, client_email: str, subject: str, fields: dict,
     db.add(sub)
     db.commit()
     log(db, sub, "received", f"{source} from {client_email}, {len(fields)} field(s) extracted")
-    run_graph(db, sub)
+    run_safe(db, sub)
     return sub
 
 
@@ -78,13 +96,23 @@ def handle_inbound(db: Session, mail: InboundEmail) -> Submission | None:
     sub.data = merged
     db.commit()
     log(db, sub, "reply_received", f"{len(fields)} field(s) extracted from reply")
-    run_graph(db, sub)
+    run_safe(db, sub)
     return sub
 
 
+LAST_POLL: dict = {"at": None, "fetched": None, "error": None}   # shown on the Mailbox page
+
+
+def _stamp() -> str:
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+
+
 def poll_once() -> int:
-    mails = fetch_unseen()
-    with SessionLocal() as db:
-        for m in mails:
-            handle_inbound(db, m)
-    return len(mails)
+    try:
+        with SessionLocal() as db:
+            n = poll_mailbox(lambda m: handle_inbound(db, m))
+        LAST_POLL.update(at=_stamp(), fetched=n, error=None)
+        return n
+    except Exception as e:
+        LAST_POLL.update(at=_stamp(), fetched=0, error=str(e))
+        raise

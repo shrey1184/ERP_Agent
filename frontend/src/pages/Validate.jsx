@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { FieldTable, PageHead } from '../components'
 
-export default function Validate({ template }) {
-  const [mode, setMode] = useState('text')
+export default function Validate({ template, sub, go }) {
+  const mode = sub === 'file' ? 'file' : 'text'
   const [text, setText] = useState('')
   const [file, setFile] = useState(null)
   const [rows, setRows] = useState(null)
@@ -14,6 +14,8 @@ export default function Validate({ template }) {
     if (template && !text)
       setText(template.fields.map((f) => `${f.name}: ${f.example ?? ''}`).join('\n'))
   }, [template]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { setRows(null); setError('') }, [mode])
 
   const run = async () => {
     setBusy(true); setError(''); setRows(null)
@@ -31,8 +33,8 @@ export default function Validate({ template }) {
 
       <section className="panel panel-pad">
         <div className="chips">
-          <button className={`chip ${mode === 'text' ? 'is-on' : ''}`} onClick={() => setMode('text')}>Paste text</button>
-          <button className={`chip ${mode === 'file' ? 'is-on' : ''}`} onClick={() => setMode('file')}>Upload a file</button>
+          <button className={`chip ${mode === 'text' ? 'is-on' : ''}`} onClick={() => go('validate/text')}>Paste text</button>
+          <button className={`chip ${mode === 'file' ? 'is-on' : ''}`} onClick={() => go('validate/file')}>Upload a file</button>
         </div>
 
         {mode === 'text' ? (

@@ -1,16 +1,20 @@
-import { useState } from 'react'
-import { PageHead, StatusPill, downloadCsv } from '../components'
+import { PageHead, StatusPill, downloadCsv, isException } from '../components'
 
 const COLS = [
   ['branch_id', 'Branch ID'], ['branch_name', 'Name'], ['branch_type', 'Type'], ['city', 'City'],
   ['state', 'State'], ['pincode', 'PIN'], ['contact_email', 'Email'], ['contact_phone', 'Phone'], ['opening_date', 'Opens'],
 ]
-const FILTERS = [['ALL', 'All'], ['UPLOADED', 'In ERP'], ['STAGED', 'Staged'], ['AWAITING_CLIENT', 'Waiting on client'], ['ESCALATED', 'Needs a person']]
+const FILTERS = [
+  ['all', 'All', () => true],
+  ['uploaded', 'In ERP', (s) => s.status === 'UPLOADED'],
+  ['staged', 'Staged', (s) => s.status === 'STAGED'],
+  ['waiting', 'Waiting on client', (s) => s.status === 'AWAITING_CLIENT'],
+  ['exceptions', 'Needs a person', isException],
+]
 
-export default function Data({ items, go }) {
-  const [filter, setFilter] = useState('ALL')
-  const shown = filter === 'ALL' ? items : items.filter((i) => i.status === filter)
-  const n = (k) => (k === 'ALL' ? items.length : items.filter((i) => i.status === k).length)
+export default function Data({ items, go, sub }) {
+  const current = FILTERS.find((f) => f[0] === sub) ?? FILTERS[0]
+  const shown = items.filter(current[2])
 
   const exportCsv = () =>
     downloadCsv('branches.csv', [...COLS.map((c) => c[1]), 'Status', 'Client'],
@@ -23,9 +27,9 @@ export default function Data({ items, go }) {
       </PageHead>
 
       <div className="chips">
-        {FILTERS.map(([k, label]) => (
-          <button key={k} className={`chip ${filter === k ? 'is-on' : ''}`} onClick={() => setFilter(k)}>
-            {label} <span className="chip-n">{n(k)}</span>
+        {FILTERS.map(([k, label, pred]) => (
+          <button key={k} className={`chip ${current[0] === k ? 'is-on' : ''}`} onClick={() => go(`data/${k}`)}>
+            {label} <span className="chip-n">{items.filter(pred).length}</span>
           </button>
         ))}
       </div>

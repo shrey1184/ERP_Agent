@@ -119,3 +119,111 @@ def test_import_rejects_unreadable_file(client):
     r = client.post("/api/import/file", data={"client_email": "ops@acme.com"},
                     files={"file": ("notes.txt", b"hello", "text/plain")})
     assert r.status_code == 422
+
+
+# ---------------- live-mailbox safety (fake IMAP, no network) ----------------
+from email.message import EmailMessage
+
+from app import tools
+from app.config import settings
+from app.orchestrator import poll_once
+
+
+class FakeIMAP:
+    searches: list = []
+    stored: list = []
+    inbox = {b"1": ("client@acme.com", GOOD)}
+
+    def __init__(self, host, port, **kw): pass
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def login(self, u, p): return "OK", []
+    def select(self, box): return "OK", [b"1"]
+
+    def search(self, charset, *crit):
+        FakeIMAP.searches.append(crit)
+        want = crit[-1].strip('"')
+        ids = [n for n, (frm, _) in self.inbox.items() if want == frm or frm.endswith(want)]
+        return "OK", [b" ".join(ids)]
+
+    def fetch(self, num, spec):
+        assert "PEEK" in spec, "must not mark mail read before it is processed"
+        frm, body = self.inbox[num]
+        m = EmailMessage(); m["From"] = frm; m["Subject"] = "New branch"; m["Message-ID"] = f"<live-{num.decode()}@x>"
+        m.set_content(body)
+        return "OK", [(b"1 (BODY[] {1})", m.as_bytes()), b")"]
+
+    def store(self, num, op, flag): FakeIMAP.stored.append((num, op, flag)); return "OK", []
+
+
+@pytest.fixture()
+def live(client, monkeypatch):
+    FakeIMAP.searches, FakeIMAP.stored = [], []
+    monkeypatch.setattr("app.email_io.imaplib.IMAP4_SSL", FakeIMAP)
+    monkeypatch.setattr(tools, "send_email", lambda *a, **k: "<sent@x>")
+    for k, v in dict(email_mode="live", imap_host="h", imap_user="agent@zoho.in", from_address="agent@zoho.in").items():
+        monkeypatch.setattr(settings, k, v)
+    return client
+
+
+def test_live_poll_refuses_without_allow_list(live, monkeypatch):
+    monkeypatch.setattr(settings, "allowed_senders", "")
+    monkeypatch.setattr(settings, "allowed_sender_domains", "")
+    with pytest.raises(RuntimeError, match="ALLOWED_SENDERS"):
+        poll_once()
+    assert FakeIMAP.searches == []          # never even looked at the mailbox
+
+
+def test_live_poll_only_touches_allowed_senders(live, monkeypatch):
+    monkeypatch.setattr(settings, "allowed_senders", "client@acme.com")
+    assert poll_once() == 1
+    assert all(c[-2] == "FROM" for c in FakeIMAP.searches) and FakeIMAP.searches[0][-1] == '"client@acme.com"'
+    assert FakeIMAP.stored == [(b"1", "+FLAGS", "\\Seen")]        # marked read only after handling
+    assert live.get("/api/submissions").json()[0]["status"] == "UPLOADED"
+
+
+def test_agent_ignores_its_own_address(live, monkeypatch):
+    monkeypatch.setattr(settings, "allowed_sender_domains", "zoho.in")
+    r = live.post("/api/inbound", json={"sender": "agent@zoho.in", "body": GOOD, "message_id": "<self>"}).json()
+    assert r["processed"] is False
+
+
+def test_tool_failure_shows_as_failed_case(client, monkeypatch):
+    def boom(*a, **k): raise ConnectionError("SMTP down")
+    monkeypatch.setattr(tools, "send_email", boom)
+    sub = send(client, GOOD.replace("city: Bhopal\n", ""))
+    assert sub["status"] == "FAILED" and "error" in kinds(sub)
+
+
+# ---------------- dashboard login + mailbox page ----------------
+def test_login_protects_dashboard_but_not_webhook(client, monkeypatch):
+    monkeypatch.setattr(settings, "dashboard_password", "s3cret")
+    assert client.get("/api/submissions").status_code == 401
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/session").json() == {"auth_required": True, "authenticated": False, "user": None}
+    assert client.post("/api/login", json={"username": "admin", "password": "nope"}).status_code == 401
+    tok = client.post("/api/login", json={"username": "admin", "password": "s3cret"}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    assert client.get("/api/submissions", headers=h).status_code == 200
+    assert client.get("/api/session", headers=h).json()["authenticated"] is True
+    assert client.get("/api/submissions", headers={"Authorization": "Bearer " + tok[:-2] + "xx"}).status_code == 401
+    assert client.post("/api/inbound", json={"sender": "a@b.com", "body": GOOD}).status_code == 200  # webhook uses X-Api-Key
+
+
+def test_mailbox_status_never_leaks_secrets(client, monkeypatch):
+    monkeypatch.setattr(settings, "imap_password", "topsecret")
+    monkeypatch.setattr(settings, "smtp_password", "topsecret2")
+    r = client.get("/api/mailbox")
+    assert "topsecret" not in r.text
+    checks = {c["key"]: c["ok"] for c in r.json()["checks"]}
+    assert checks["IMAP_PASSWORD"] is True and checks["EMAIL_MODE"] is False
+    res = client.post("/api/mailbox/test").json()["results"]
+    assert res[0]["ok"] is False and "mock" in res[0]["detail"]
+
+
+def test_last_poll_is_recorded(live, monkeypatch):
+    monkeypatch.setattr(settings, "allowed_senders", "")
+    monkeypatch.setattr(settings, "allowed_sender_domains", "")
+    with pytest.raises(RuntimeError):
+        poll_once()
+    assert live.get("/api/mailbox").json()["last_poll"]["error"].startswith("Set ALLOWED_SENDERS")

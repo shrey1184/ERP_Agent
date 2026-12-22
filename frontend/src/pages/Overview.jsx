@@ -1,17 +1,19 @@
-import { PageHead, StatusPill, fmtTime } from '../components'
+import { PageHead, PollButton, StatusPill, fmtTime, isException } from '../components'
 
-export default function Overview({ items, events, go }) {
+export default function Overview({ items, events, go, live, onDone }) {
   const count = (s) => items.filter((i) => i.status === s).length
-  const attention = items.filter((i) => ['AWAITING_CLIENT', 'ESCALATED'].includes(i.status))
+  const attention = items.filter((i) => i.status === 'AWAITING_CLIENT' || isException(i))
 
   return (
     <>
-      <PageHead title="Overview" sub="Where every branch request stands right now." />
+      <PageHead title="Dashboard" sub="Where every branch request stands right now.">
+        <PollButton live={live} onDone={onDone} />
+      </PageHead>
 
       <div className="stats">
         <div className="stat"><span className="stat-n green">{count('UPLOADED')}</span><span>In ERP</span></div>
         <div className="stat"><span className="stat-n">{count('AWAITING_CLIENT')}</span><span>Waiting on clients</span></div>
-        <div className="stat"><span className="stat-n">{count('ESCALATED')}</span><span>Need a person</span></div>
+        <div className="stat"><span className="stat-n">{items.filter(isException).length}</span><span>Need a person</span></div>
         <div className="stat"><span className="stat-n">{items.length}</span><span>All requests</span></div>
       </div>
 

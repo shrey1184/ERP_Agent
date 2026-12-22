@@ -1,4 +1,6 @@
 import base64
+import hmac
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
@@ -6,12 +8,12 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..auth import auth_required, current_user, make_token, require_login
 from ..config import settings
 from ..db import get_db
-from ..email_io import OUTBOX, InboundEmail
-from ..graph import run_graph
+from ..email_io import OUTBOX, InboundEmail, test_connections
 from ..models import Event, Submission
-from ..orchestrator import handle_inbound, import_rows, poll_once
+from ..orchestrator import LAST_POLL, handle_inbound, import_rows, poll_once, run_safe
 from ..parser import alias_map, parse_text, rows_from_file
 from ..template import get_template
 from ..validator import validate
@@ -19,7 +21,8 @@ from ..validator import validate
 MAX_FILE_BYTES = 2_000_000
 MAX_ROWS = 200
 
-router = APIRouter(prefix="/api")
+public = APIRouter(prefix="/api")                                   # no login needed
+router = APIRouter(prefix="/api", dependencies=[Depends(require_login)])  # everything else
 
 
 def iso(dt: datetime) -> str:
@@ -60,7 +63,7 @@ class InboundIn(BaseModel):
     attachments: list[AttachmentIn] = []
 
 
-@router.get("/health")
+@public.get("/health")
 def health():
     return {"ok": True, "email_mode": settings.email_mode, "erp_mode": settings.erp_mode}
 
@@ -89,11 +92,11 @@ def rerun(sid: int, db: Session = Depends(get_db)):
     if not s:
         raise HTTPException(404, "Submission not found")
     s.rounds = 0 if s.status == "ESCALATED" else s.rounds   # human decided to give it another go
-    run_graph(db, s)
+    run_safe(db, s)
     return sub_out(s, events=True)
 
 
-@router.post("/inbound", dependencies=[Depends(require_key)])
+@public.post("/inbound", dependencies=[Depends(require_key)])
 def inbound(body: InboundIn, db: Session = Depends(get_db)):
     mail = InboundEmail(
         message_id=body.message_id or "", sender=body.sender.lower(), subject=body.subject,
@@ -106,7 +109,12 @@ def inbound(body: InboundIn, db: Session = Depends(get_db)):
 
 @router.post("/poll")
 def poll():
-    return {"fetched": poll_once()}
+    try:
+        return {"fetched": poll_once()}
+    except RuntimeError as e:        # e.g. no allow-list configured
+        raise HTTPException(400, str(e))
+    except Exception as e:           # login/connection problems
+        raise HTTPException(502, f"Could not read the mailbox: {e}")
 
 
 @router.get("/outbox")
@@ -176,3 +184,56 @@ def recent_events(limit: int = 40, db: Session = Depends(get_db)):
          "kind": e.kind, "detail": e.detail, "ts": iso(e.ts)}
         for e, ref, data in db.execute(q).all()
     ]
+
+
+class LoginIn(BaseModel):
+    username: str = ""
+    password: str
+
+
+@public.post("/login")
+def login(body: LoginIn):
+    if not auth_required():
+        return {"token": "", "user": settings.dashboard_user}
+    good_pw = hmac.compare_digest(body.password.encode(), settings.dashboard_password.encode())
+    good_user = body.username.strip().lower() == settings.dashboard_user.lower()
+    if not (good_pw and good_user):
+        time.sleep(1)   # slows down password guessing
+        raise HTTPException(401, "Wrong username or password")
+    return {"token": make_token(settings.dashboard_user), "user": settings.dashboard_user}
+
+
+@public.get("/session")
+def session(authorization: str | None = Header(default=None)):
+    user = current_user(authorization)
+    return {"auth_required": auth_required(), "authenticated": bool(user), "user": user}
+
+
+@router.get("/mailbox")
+def mailbox():
+    """Which mailbox settings are in place. Never returns passwords."""
+    s = settings
+    checks = [
+        ("EMAIL_MODE", s.email_mode == "live", "live" if s.email_mode == "live" else "Currently mock (test mode)"),
+        ("IMAP_HOST", bool(s.imap_host), ""),
+        ("IMAP_USER", bool(s.imap_user), ""),
+        ("IMAP_PASSWORD", bool(s.imap_password), ""),
+        ("SMTP_HOST", bool(s.smtp_host), ""),
+        ("SMTP_USER", bool(s.smtp_user), ""),
+        ("SMTP_PASSWORD", bool(s.smtp_password), ""),
+        ("FROM_ADDRESS", bool(s.from_address) and s.from_address.lower() == s.smtp_user.lower(), "Must be the same address as SMTP_USER"),
+        ("ALLOWED_SENDERS or ALLOWED_SENDER_DOMAINS", bool(s.allowed_sender_list or s.allowed_domains), "Required: only mail from these is ever read"),
+    ]
+    return {
+        "email_mode": s.email_mode, "erp_mode": s.erp_mode,
+        "imap_host": s.imap_host, "imap_user": s.imap_user, "smtp_host": s.smtp_host, "from_address": s.from_address,
+        "allowed_senders": s.allowed_sender_list, "allowed_domains": s.allowed_domains,
+        "poll_enabled": s.poll_enabled, "poll_interval_seconds": s.poll_interval_seconds,
+        "checks": [{"key": k, "ok": ok, "note": note} for k, ok, note in checks],
+        "last_poll": LAST_POLL,
+    }
+
+
+@router.post("/mailbox/test")
+def mailbox_test():
+    return {"results": test_connections()}

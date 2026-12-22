@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .db import Base, engine
 from .orchestrator import poll_once
-from .routers.api import router
+from .routers.api import public, router
 
 log = logging.getLogger("poller")
 
@@ -34,4 +34,5 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Branch onboarding email agent", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_list, allow_methods=["*"], allow_headers=["*"])
+app.include_router(public)
 app.include_router(router)

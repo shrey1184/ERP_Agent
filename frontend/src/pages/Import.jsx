@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { PageHead, StatusPill, downloadCsv } from '../components'
 
-export default function Import({ template, health, draft, onDone, go }) {
+export default function Import({ template, health, draft, onDone, go, sub }) {
+  const showEmail = sub === 'email'
   const [file, setFile] = useState(null)
   const [clientEmail, setClientEmail] = useState('')
   const [busy, setBusy] = useState(false)
@@ -51,9 +52,10 @@ export default function Import({ template, health, draft, onDone, go }) {
 
   return (
     <>
-      <PageHead title="Import" sub="Add branch requests yourself instead of waiting for an email." />
+      <PageHead title={showEmail ? 'Test client email' : 'Import spreadsheet'}
+        sub={showEmail ? 'Pretend to be a client and email the agent.' : 'Add branch requests yourself instead of waiting for an email.'} />
 
-      <section className="panel panel-pad">
+      {!showEmail && <section className="panel panel-pad">
         <h2 className="panel-title flush">Upload a spreadsheet</h2>
         <p className="sub">Each row becomes one request. Rows with problems are emailed back to the client, just like an email request.</p>
 
@@ -94,9 +96,13 @@ export default function Import({ template, health, draft, onDone, go }) {
             </ul>
           </>
         )}
-      </section>
+      </section>}
 
-      {health?.email_mode === 'mock' && (
+      {showEmail && health?.email_mode !== 'mock' && (
+        <p className="empty panel">Test emails are only available in test mode. In live mode, send a real email to the Zoho mailbox.</p>
+      )}
+
+      {showEmail && health?.email_mode === 'mock' && (
         <section className="panel panel-pad">
           <h2 className="panel-title flush">Try a client email</h2>
           <p className="sub">Test mode only. This stands in for a client’s inbox. The example has no branch_id, so the agent will ask for it.</p>

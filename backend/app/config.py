@@ -28,8 +28,15 @@ class Settings(BaseSettings):
 
     # Security
     inbound_api_key: str = ""          # if set, POST /api/inbound needs header X-Api-Key
-    allowed_sender_domains: str = ""   # comma separated; empty = accept anyone
+    allowed_senders: str = ""          # comma separated exact addresses
+    allowed_sender_domains: str = ""   # comma separated domains. Live mode REQUIRES one of the two
     cors_origins: str = "http://localhost:5173"
+
+    # Dashboard login. Empty password = no login (fine on your own laptop, NOT for a server)
+    dashboard_user: str = "Admin"
+    dashboard_password: str = ""
+    secret_key: str = ""               # signs login tokens; random on every restart if empty
+    session_hours: int = 12
 
     # ERP: "mock" uses an in-memory fake; "live" calls erp_base_url
     erp_mode: str = "mock"
@@ -49,6 +56,10 @@ class Settings(BaseSettings):
     @property
     def cors_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def allowed_sender_list(self) -> list[str]:
+        return [a.strip().lower() for a in self.allowed_senders.split(",") if a.strip()]
 
     @property
     def allowed_domains(self) -> list[str]:
