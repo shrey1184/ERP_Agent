@@ -38,6 +38,7 @@ def sub_out(s: Submission, events: bool = False) -> dict:
         "id": s.id, "ref": s.ref, "client_email": s.client_email, "subject": s.subject,
         "status": s.status, "data": s.data, "issues": s.issues, "rounds": s.rounds,
         "staged": s.staged, "erp_ref": s.erp_ref,
+        "title": view.title(s), "kind": "batch" if batch.is_batch(s) else "branch",
         "created_at": iso(s.created_at), "updated_at": iso(s.updated_at),
     }
     if events:
@@ -73,6 +74,13 @@ def health():
 @router.get("/template")
 def template():
     return get_template()
+
+
+@router.get("/batch-template")
+def batch_template():
+    spec = masterdata.spec()
+    return {"columns": spec["columns"], "fields": spec["fields"],
+            "lists": {name.removeprefix("Ref_"): rows for name, rows in spec["refs"].items()}}
 
 
 @router.get("/submissions")
