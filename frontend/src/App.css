@@ -215,3 +215,11 @@ h3 { font-size: 16px; margin: 26px 0 10px; }
   .facts { grid-template-columns: 1fr; }
   .timeline li { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* tables drawn from the templates */
+.table-scroll { overflow: auto; max-height: 480px; }
+.table-scroll th { position: sticky; top: 0; }
+.table .row-flag td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+.table td.cell-bad { background: var(--red-tint); color: var(--red); font-weight: 800; }
+.table-scroll td { white-space: nowrap; }
+.content > * { min-width: 0; }

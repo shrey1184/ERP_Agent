@@ -39,11 +39,20 @@ const upload = (path, file, extra = {}) => {
   return req(path, { method: 'POST', body: f })
 }
 
+async function download(path) {
+  const t = token.get()
+  const res = await fetch(`/api${path}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} })
+  if (!res.ok) throw new Error(`Download failed (${res.status})`)
+  return res.blob()
+}
+
 export const api = {
   session: () => req('/session'),
   login: (username, password) => req('/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
   health: () => req('/health'),
   template: () => req('/template'),
+  batchTemplate: () => req('/batch-template'),
+  erpFile: (id) => download(`/batch/${id}/erp-file`),
   submissions: () => req('/submissions'),
   submission: (id) => req(`/submissions/${id}`),
   rerun: (id) => req(`/submissions/${id}/rerun`, { method: 'POST' }),

@@ -91,10 +91,10 @@ export default function App() {
             {error && <div className="notice notice-bad">Can’t reach the backend ({error}). Start it with uvicorn on port 8000.</div>}
 
             {page === 'overview' && <Overview items={items} events={events} go={go} live={live} onDone={refresh} />}
-            {page === 'inbox' && <Inbox items={items} selectedId={selected} onSelect={setSelected} template={template} onChanged={refresh} sub={sub} go={go} />}
+            {page === 'inbox' && <Inbox items={items} selectedId={selected} onSelect={setSelected} onChanged={refresh} sub={sub} go={go} />}
             {page === 'import' && <Import template={template} health={health} draft={draft} onDone={refresh} go={go} sub={sub} />}
             {page === 'validate' && <Validate template={template} sub={sub} go={go} />}
-            {page === 'data' && <Data items={items} go={go} sub={sub} />}
+            {page === 'data' && <Data items={items} template={template} go={go} sub={sub} />}
             {page === 'sent' && <Sent health={health} onReply={(d) => { setDraft(d); go('import/email') }} />}
             {page === 'template' && <TemplatePage template={template} />}
             {page === 'mailbox' && <Mailbox onDone={refresh} />}

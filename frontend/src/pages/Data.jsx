@@ -1,9 +1,5 @@
 import { PageHead, StatusPill, downloadCsv, isException } from '../components'
 
-const COLS = [
-  ['branch_id', 'Branch ID'], ['branch_name', 'Name'], ['branch_type', 'Type'], ['city', 'City'],
-  ['state', 'State'], ['pincode', 'PIN'], ['contact_email', 'Email'], ['contact_phone', 'Phone'], ['opening_date', 'Opens'],
-]
 const FILTERS = [
   ['all', 'All', () => true],
   ['uploaded', 'In ERP', (s) => s.status === 'UPLOADED'],
@@ -12,9 +8,11 @@ const FILTERS = [
   ['exceptions', 'Needs a person', isException],
 ]
 
-export default function Data({ items, go, sub }) {
+export default function Data({ items, template, go, sub }) {
+  const COLS = (template?.fields ?? []).map((f) => [f.name, f.label || f.name])
+  const branches = items.filter((s) => s.kind !== 'batch' && s.status !== 'MERGED')
   const current = FILTERS.find((f) => f[0] === sub) ?? FILTERS[0]
-  const shown = items.filter(current[2])
+  const shown = branches.filter(current[2])
 
   const exportCsv = () =>
     downloadCsv('branches.csv', [...COLS.map((c) => c[1]), 'Status', 'Client'],
@@ -29,7 +27,7 @@ export default function Data({ items, go, sub }) {
       <div className="chips">
         {FILTERS.map(([k, label, pred]) => (
           <button key={k} className={`chip ${current[0] === k ? 'is-on' : ''}`} onClick={() => go(`data/${k}`)}>
-            {label} <span className="chip-n">{items.filter(pred).length}</span>
+            {label} <span className="chip-n">{branches.filter(pred).length}</span>
           </button>
         ))}
       </div>

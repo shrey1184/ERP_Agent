@@ -86,7 +86,7 @@ export default function Import({ template, health, draft, onDone, go, sub }) {
                 <li key={s.id}>
                   <button className="list-row" onClick={() => go('inbox', s.id)}>
                     <span className="list-main">
-                      <strong>{s.data.branch_name || s.data.branch_id || 'Unnamed branch'}</strong>
+                      <strong>{s.title}</strong>
                       <span className="faint">{s.issues.length ? `${s.issues.length} issue${s.issues.length === 1 ? '' : 's'}: ${s.issues[0].message}` : 'No issues'}</span>
                     </span>
                     <StatusPill status={s.status} />

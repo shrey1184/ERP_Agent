@@ -26,7 +26,7 @@ export default function Overview({ items, events, go, live, onDone }) {
               <li key={s.id}>
                 <button className="list-row" onClick={() => go('inbox', s.id)}>
                   <span className="list-main">
-                    <strong>{s.data.branch_name || s.data.branch_id || 'Unnamed branch'}</strong>
+                    <strong>{s.title}</strong>
                     <span className="faint">
                       {s.issues[0]?.message ?? 'Waiting'}{s.issues.length > 1 ? ` and ${s.issues.length - 1} more` : ''}
                     </span>

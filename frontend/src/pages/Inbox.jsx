@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import { FieldTable, PageHead, Pipeline, StatusPill, fmtTime, isException } from '../components'
+import { DataTables, PageHead, Pipeline, StatusPill, fmtTime, isException } from '../components'
 
 const FILTERS = [
-  ['all', 'All', () => true, 'Inbox', 'Every branch request, with what was received and what the agent did about it.'],
+  ['all', 'All', () => true, 'Inbox', 'Every request, with what was received and what the agent did about it.'],
   ['waiting', 'Waiting on client', (s) => s.status === 'AWAITING_CLIENT', 'Waiting on clients', 'Requests where the agent has asked the client for more details.'],
   ['exceptions', 'Needs a person', isException, 'Exception desk', 'Requests the agent could not finish by itself.'],
   ['done', 'In ERP', (s) => s.status === 'UPLOADED', 'Inbox', 'Requests that are now in the ERP.'],
 ]
 
-function CasePanel({ id, template, onChanged }) {
+const saveErpFile = async (sub) => {
+  const url = URL.createObjectURL(await api.erpFile(sub.id))
+  Object.assign(document.createElement('a'), { href: url, download: `erp-${sub.ref}.xlsx` }).click()
+  URL.revokeObjectURL(url)
+}
+
+function CasePanel({ id, onChanged }) {
   const [sub, setSub] = useState(null)
   const load = useCallback(() => api.submission(id).then(setSub).catch(() => {}), [id])
 
@@ -20,14 +26,14 @@ function CasePanel({ id, template, onChanged }) {
     return () => clearInterval(t)
   }, [load])
 
-  if (!sub || !template) return <p className="empty">Loading…</p>
+  if (!sub) return <p className="empty">Loading…</p>
 
   return (
     <article className="panel panel-pad">
       <header className="case-head">
         <div>
-          <h2>{sub.data.branch_name || 'Unnamed branch'}</h2>
-          <p className="sub">REF-{sub.ref} · {sub.client_email} · {sub.rounds} email{sub.rounds === 1 ? '' : 's'} sent to the client</p>
+          <h2>{sub.title}</h2>
+          <p className="sub">REF-{sub.ref} · {sub.client_email} · {sub.view.emails_sent} email{sub.view.emails_sent === 1 ? '' : 's'} sent to the client</p>
         </div>
         <StatusPill status={sub.status} />
       </header>
@@ -44,10 +50,22 @@ function CasePanel({ id, template, onChanged }) {
           <button className="btn" onClick={() => api.rerun(sub.id).then(() => { load(); onChanged() })}>Try again</button>
         </div>
       )}
-      {sub.erp_ref && <p className="ok-line">Created in the ERP as {sub.erp_ref}</p>}
+      {sub.erp_ref && (
+        <p className="ok-line">{sub.status === 'STAGED' ? 'Staged' : 'Created in the ERP'} as {sub.erp_ref}</p>
+      )}
+      {sub.kind === 'batch' && sub.staged && (
+        <button className="btn" onClick={() => saveErpFile(sub).catch((e) => alert(e.message))}>Download ERP file</button>
+      )}
+
+      {sub.kind === 'batch' && sub.view.problems.length > 0 && (
+        <>
+          <h3>To fix</h3>
+          <ul>{sub.view.problems.map((p) => <li key={p} className="bad-text">{p}</li>)}</ul>
+        </>
+      )}
 
       <h3>Data checked against the ERP template</h3>
-      <FieldTable template={template} data={sub.data} issues={sub.issues} />
+      <DataTables tables={sub.view.tables} />
 
       <h3>What the agent did</h3>
       <ul className="timeline">
@@ -63,7 +81,7 @@ function CasePanel({ id, template, onChanged }) {
   )
 }
 
-export default function Inbox({ items, selectedId, onSelect, template, onChanged, sub, go }) {
+export default function Inbox({ items, selectedId, onSelect, onChanged, sub, go }) {
   const current = FILTERS.find((f) => f[0] === sub) ?? FILTERS[0]
   const shown = items.filter(current[2])
 
@@ -86,7 +104,7 @@ export default function Inbox({ items, selectedId, onSelect, template, onChanged
               <li key={s.id}>
                 <button className={`list-row ${s.id === selectedId ? 'is-selected' : ''}`} onClick={() => onSelect(s.id)}>
                   <span className="list-main">
-                    <strong>{s.data.branch_name || s.data.branch_id || 'Unnamed branch'}</strong>
+                    <strong>{s.title}</strong>
                     <span className="faint">{s.client_email}</span>
                   </span>
                   <StatusPill status={s.status} />
@@ -97,7 +115,7 @@ export default function Inbox({ items, selectedId, onSelect, template, onChanged
         </aside>
         <section>
           {selectedId
-            ? <CasePanel id={selectedId} template={template} onChanged={onChanged} />
+            ? <CasePanel id={selectedId} onChanged={onChanged} />
             : <p className="empty panel">Select a request to see its details.</p>}
         </section>
       </div>

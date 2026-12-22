@@ -36,6 +36,7 @@ export const STATUS = {
   UPLOADED: { label: 'In ERP', tone: 'ok' },
   ESCALATED: { label: 'Needs a person', tone: 'bad' },
   FAILED: { label: 'Failed', tone: 'bad' },
+  MERGED: { label: 'Merged', tone: 'neutral' },
 }
 
 export function StatusPill({ status }) {
@@ -47,7 +48,7 @@ const STEPS = ['Received', 'Validated', 'Staged', 'Uploaded']
 
 function position(status) {
   if (status === 'UPLOADED') return { at: 4, blocked: false }
-  if (status === 'STAGED') return { at: 2, blocked: false }
+  if (status === 'STAGED') return { at: 3, blocked: false }
   return { at: 1, blocked: ['AWAITING_CLIENT', 'ESCALATED', 'FAILED'].includes(status) }
 }
 
@@ -110,6 +111,35 @@ export function FieldTable({ template, data, issues }) {
       </tbody>
     </table>
   )
+}
+
+/** Draws whatever tables the backend sends; the columns come from the templates. */
+export function DataTables({ tables }) {
+  return tables.map((t) => {
+    const bad = new Set(t.bad.map(([r, c]) => `${r}:${c}`))
+    const badRows = new Set(t.bad.map(([r]) => r))
+    return (
+      <div key={t.title}>
+        {tables.length > 1 && <h3>{t.title}</h3>}
+        <div className="table-scroll">
+          <table className="table">
+            <thead><tr>{t.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+            <tbody>
+              {t.rows.map((row, r) => (
+                <tr key={r} className={badRows.has(r) ? 'row-flag' : ''}>
+                  {row.map((value, c) => (
+                    <td key={c} className={bad.has(`${r}:${c}`) ? 'cell-bad' : ''}>
+                      {value === '' || value === '-' ? <span className="faint">–</span> : value}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    )
+  })
 }
 
 export function csvEscape(v) {
