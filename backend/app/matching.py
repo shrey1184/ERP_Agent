@@ -29,7 +29,7 @@ def open_cases(db: Session, client_email: str | None = None) -> list[Submission]
     q = select(Submission).where(Submission.status.in_(OPEN)).order_by(Submission.id)
     if client_email:
         q = q.where(Submission.client_email == client_email)
-    return list(db.scalars(q))
+    return [s for s in db.scalars(q) if s.data.get("kind") != "batch"]   # batches are never merged
 
 
 def find_same_branch(db: Session, client_email: str, fields: dict) -> Submission | None:

@@ -1,6 +1,13 @@
-# Branch onboarding email agent: build guide
+# Branch onboarding and master data email agent: build guide
 
 ## 1. What it does
+
+The agent runs two flows:
+
+- **Branch onboarding:** one branch per case, checked against `branch_template.json`.
+- **Employee batch:** three Excel files per case, checked against `erp_template1.xlsx` (section 3).
+
+Branch onboarding:
 
 ```
 client email ─▶ parse ─▶ validate vs ERP template ─┬─ issues ─▶ request_from_client (email) ─▶ wait
@@ -13,11 +20,15 @@ client email ─▶ parse ─▶ validate vs ERP template ─┬─ issues ─�
 | Piece | File | Job |
 |---|---|---|
 | Template | `backend/app/templates/branch_template.json` | Single source of truth for fields, formats, enums |
+| Employee template | `backend/app/templates/erp_template1.xlsx` | Field rules, reference lists and output columns for the employee batch |
+| Batch checks | `app/masterdata.py` | Reads the three files, validates, builds the ERP layout |
+| Batch workflow | `app/batch.py` | Collects files, emails the error sheet, stages |
+| Duplicate matching | `app/matching.py` | Joins open branch cases that describe the same branch |
 | Parser | `app/parser.py` | `field: value` lines, CSV/XLSX/JSON attachments, optional LLM fallback |
 | Validator | `app/validator.py` | Applies the template, normalises (phone, date, case), returns issues |
 | Tools | `app/tools.py` | `request_from_client`, `import_branch`, `upload_to_erp`, `escalate` |
 | Workflow | `app/graph.py` | LangGraph state machine that decides which tool runs next |
-| Orchestrator | `app/orchestrator.py` | Matches a reply to its case (REF code / In-Reply-To), merges data, runs the graph |
+| Orchestrator | `app/orchestrator.py` | Matches an email to its case, merges data, sends it to the right flow |
 | Email | `app/email_io.py` | IMAP fetch + SMTP send (mock mode for development) |
 | ERP | `app/erp.py` | Mock ERP now; HTTP client for your real ERP later |
 | API | `app/routers/api.py` | Dashboard + webhook endpoints |
@@ -26,9 +37,22 @@ Design decisions worth knowing:
 
 - **The database is the source of truth, not the graph.** A reply arrives days later, so the case is loaded from the DB and re-enters the graph at `validate`. No long-running process is held open.
 - **Planning is rule-based on purpose.** "Missing field → ask the client" is deterministic, so it should not depend on an LLM. The LLM is used only to *extract* fields from messy free text, and everything it returns still goes through the validator.
-- **Every case carries a reference** (`[REF-XXXXXXXX]` in the subject). Replies are matched on it first, then on `In-Reply-To`.
+- **Every case carries a reference** (`[REF-XXXXXXXX]` in the subject). Replies are matched on it first, then on `In-Reply-To`, then by branch or open batch (see below).
 - **Idempotent**: each Message-ID is processed once, so a poller restart cannot double-process.
 - **Bounded**: after `MAX_CLARIFICATION_ROUNDS` the case becomes `ESCALATED` for a human instead of emailing forever.
+
+### Duplicate branch emails
+
+A new email without a REF joins an existing branch case when all of these hold:
+
+- Same sender.
+- Branch ID or branch name matches.
+- Branch ID, city, state and PIN code do not contradict each other.
+- Exactly one open case fits (*Waiting on client* or *Failed*). Otherwise a new case is created.
+
+Newer values win for other fields. Open duplicates that already exist are merged when the API starts and after each inbox check. The absorbed case is marked `MERGED`, and replies quoting its REF go to the surviving case.
+
+A merged case continues through the normal flow, so it can upload and email the client without further action. This also applies to imported rows that match by these rules.
 
 ## 2. Step-by-step setup
 
@@ -99,13 +123,55 @@ Try it in test mode: Import → Test client email → Send. Go to Email ingestio
 
 New API endpoints behind these pages: `POST /api/validate`, `POST /api/validate/file`, `POST /api/import/file`, `GET /api/events`, `GET /api/mailbox`, `POST /api/mailbox/test`, `POST /api/login`, `GET /api/session`. Files are limited to 2 MB and 200 rows.
 
-## 3. Adapting to your real ERP template
+The dashboard has no page for employee batches yet and does not show their rows or errors properly. Use email, or `/docs` for the API.
+
+## 3. Employee batch (three files)
+
+### Files
+
+| File | Required columns |
+|---|---|
+| Core records | `emp_id`, `first_name`, `last_name`, `email`, `phone`, `university_code`, `dept_id`, `dept_name`, `branch_id`, `joining_date` |
+| Branches | `branch_id`, `branch_name`, `dept_id`, `university_code` |
+| Designations | `emp_id`, `salutation`, `designation_code`, `designation_name`, `dept_id` |
+
+Files must be `.xlsx`, with headers in row 1 of the active sheet. They are recognised by their columns, not their names. Each file can have up to 5000 rows.
+
+### Flow
+
+```
+files arrive ─▶ all three? ─ no ──▶ ask for the missing files
+                    │ yes
+                    ▼
+                validate ─ errors ─▶ email an error sheet ─▶ client resends the changed files
+                    │ clean
+                    ▼
+                stage (stops here)
+```
+
+- **Nothing is staged while any error remains.**
+- Files can arrive in separate emails. A resent file replaces the earlier one of the same kind.
+- After `MAX_CLARIFICATION_ROUNDS` error reports, the next failed check escalates the case. Requests for missing files do not count.
+- Staged batches are not uploaded to the ERP.
+- Employee batches are never merged by the duplicate matching.
+
+### Using it
+
+- **By email:** attach the files and send from an allowed address.
+- **By API:** `POST /api/batch` with `client_email` and `files` (2 MB per file). It emails the client, like the email route.
+- **Download the result:** `GET /api/batch/{id}/erp-file`, once staged.
+
+### Changing the rules
+
+Edit field patterns, required flags and reference lists in `erp_template1.xlsx`, then restart the API. The cross-file checks (`R-X01` to `R-X06`) are written in `app/masterdata.py`. A new output column also needs an entry in `COLUMNS` in that file.
+
+## 4. Adapting to your real ERP template (branches)
 
 1. **Edit `branch_template.json`.** One object per field: `name`, `label`, `type` (`string|email|date`), `required`, `pattern`, `enum`, `min_len`, `transform` (`upper|phone_in`), `aliases`, `hint`. The parser, validator, client email and dashboard table all read it, so nothing else changes.
 2. **New check types** go in `validator.py`, which is about 60 lines.
 3. **`aliases`** control which labels clients can use in an email or spreadsheet header (e.g. "Branch Code" → `branch_id`).
 
-## 4. Connecting the real ERP
+## 5. Connecting the real ERP
 
 In `app/erp.py` set `ERP_MODE=live` and adapt the two calls:
 
@@ -114,7 +180,9 @@ In `app/erp.py` set `ERP_MODE=live` and adapt the two calls:
 
 ERP rejections come back as `ERP_REJECTED` issues and go to the client by email like any other validation issue, which is how the duplicate-ID case is handled.
 
-## 5. Going live with Zoho Mail
+Employee batches use `stage_batch()`, which works in mock mode only. With `ERP_MODE=live` a clean batch shows **Failed** until it is connected to your ERP's employee API.
+
+## 6. Going live with Zoho Mail
 
 ### What you need
 | Item | Why |
@@ -181,7 +249,7 @@ It tests the IMAP login, the SMTP login and the allow-list without sending anyth
 4. Reply to that email with `branch_id: BR0042`. Click **Check inbox now** again. The case moves to *In ERP* (the ERP is still the mock).
 
 ### Step 7: Turn on automatic checking
-When that works, set `POLL_ENABLED=true` and restart. Then switch `ERP_MODE=live` once the ERP client in `app/erp.py` is adapted (section 4).
+When that works, set `POLL_ENABLED=true` and restart. Then switch `ERP_MODE=live` once the ERP client in `app/erp.py` is adapted (section 5).
 
 ### How the agent protects the mailbox
 - It searches only for **unread mail from your allow-list**. Other mail is never read, answered or marked read.
@@ -199,15 +267,15 @@ When that works, set `POLL_ENABLED=true` and restart. Then switch `ERP_MODE=live
 | Nothing arrives | The test mail was already read (the agent only takes unread mail), or the sender isn't in the allow-list |
 | Mail lands in Spam on the client side | Set up SPF/DKIM for your domain in Zoho's domain settings |
 
-## 6. Optional: LLM extraction
+## 7. Optional: LLM extraction
 
 Many clients write prose, not `field: value` lines. Set `LLM_PROVIDER=groq` (or `gemini`) plus the key. When fewer than 2 fields are found by the deterministic parser, the email body goes to the model, which returns JSON for the template keys only. Output still goes through the validator. This path is not covered by the automated tests, so try it on real sample emails before relying on it.
 
-## 7. Before production
+## 8. Before production
 
 - Move SQLite → Postgres (`DATABASE_URL=postgresql+psycopg://...`) and add Alembic migrations.
 - Run the poller as a separate worker so API restarts don't interrupt it.
 - Set `DASHBOARD_PASSWORD` and `SECRET_KEY`, and serve the dashboard over HTTPS.
 - Consider a human-approval step before `upload_to_erp` for the first weeks.
-- Multiple branches per *email*: an email attachment creates one case from its first row. Bulk files go through the Import page, which creates one case per row.
+- Multiple branches per *email*: a branch attachment creates one case from its first row. This does not apply to the three employee files, where every row is read. Bulk files go through the Import page, which creates one case per row.
 - Watch for auto-replies ("out of office") and mail loops: add a check on `Auto-Submitted` headers in `email_io._to_inbound`.

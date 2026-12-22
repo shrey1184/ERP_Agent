@@ -1,17 +1,19 @@
 """Inbound email / import -> find or create the case -> merge data -> run the graph."""
 import re
 import secrets
+import threading
 import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import batch
 from .config import settings
 from .db import SessionLocal
 from .email_io import InboundEmail, poll_mailbox
 from .graph import run_graph
-from .matching import find_same_branch, resolve_merged
+from .matching import find_same_branch, merge_cases, open_cases, resolve_merged, same_branch
 from .models import ProcessedMessage, Status, Submission
 from .parser import extract_fields
 from .template import get_template
@@ -34,7 +36,10 @@ def _sender_allowed(sender: str) -> bool:
 def run_safe(db: Session, sub: Submission) -> None:
     """Run the workflow; if a tool blows up (SMTP login, ERP down...) the case shows as FAILED instead of vanishing."""
     try:
-        run_graph(db, sub)
+        if batch.is_batch(sub):
+            batch.process(db, sub)
+        else:
+            run_graph(db, sub)
     except Exception as e:
         db.rollback()
         sub.status = Status.FAILED
@@ -67,6 +72,18 @@ def create_case(db: Session, client_email: str, subject: str, fields: dict,
     return sub
 
 
+def _handle_batch(db: Session, mail: InboundEmail, sub: Submission | None, files: dict) -> Submission:
+    if sub is not None and not batch.is_batch(sub):
+        sub = None   # three-file data never goes into a single-branch case
+    sub = sub or batch.open_batch(db, mail.sender)
+    if sub is not None and (sub.status not in batch.OPEN or not files):
+        log(db, sub, "ignored", f"Reply ignored: status {sub.status}, {len(files)} usable file(s)")
+        return sub
+    sub = batch.receive(db, sub, mail.sender, mail.subject, files, mail.message_id)
+    run_safe(db, sub)
+    return sub
+
+
 def import_rows(db: Session, client_email: str, rows: list[dict], subject: str) -> list[Submission]:
     return [create_case(db, client_email, subject, r, "Imported row") for r in rows]
 
@@ -80,6 +97,11 @@ def handle_inbound(db: Session, mail: InboundEmail) -> Submission | None:
     db.commit()
     if not _sender_allowed(mail.sender):
         return None
+
+    files = batch.read_attachments(mail.attachments)
+    referenced = _find_submission(db, mail, {})
+    if files or (referenced and batch.is_batch(referenced)):
+        return _handle_batch(db, mail, referenced, files)
 
     fields = extract_fields(mail, get_template())
     sub = _find_submission(db, mail, fields)
@@ -102,6 +124,28 @@ def handle_inbound(db: Session, mail: InboundEmail) -> Submission | None:
     return sub
 
 
+_MERGE_LOCK = threading.Lock()
+
+
+def merge_duplicates() -> int:
+    """Join open cases about the same branch, then revalidate and stage them. Returns how many were absorbed."""
+    with _MERGE_LOCK, SessionLocal() as db:
+        cases, done = open_cases(db), set()
+        for i, target in enumerate(cases):
+            if target.id in done:
+                continue
+            absorbed = False
+            for other in cases[i + 1:]:
+                if (other.id not in done and other.client_email == target.client_email
+                        and same_branch(target.data, other.data)):
+                    merge_cases(db, target, other)
+                    done.add(other.id)
+                    absorbed = True
+            if absorbed:
+                run_safe(db, target)
+        return len(done)
+
+
 LAST_POLL: dict = {"at": None, "fetched": None, "error": None}   # shown on the Mailbox page
 
 
@@ -113,6 +157,7 @@ def poll_once() -> int:
     try:
         with SessionLocal() as db:
             n = poll_mailbox(lambda m: handle_inbound(db, m))
+        merge_duplicates()
         LAST_POLL.update(at=_stamp(), fetched=n, error=None)
         return n
     except Exception as e:

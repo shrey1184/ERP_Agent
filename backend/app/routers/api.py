@@ -3,11 +3,12 @@ import hmac
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import batch, masterdata
 from ..auth import auth_required, current_user, make_token, require_login
 from ..config import settings
 from ..db import get_db
@@ -169,6 +170,40 @@ def import_file(client_email: str = Form(...), file: UploadFile = File(...), db:
         raise HTTPException(422, "Enter the client's email address")
     subs = import_rows(db, email, _read_rows(file), subject=f"Import: {file.filename}")
     return {"created": [sub_out(s) for s in subs]}
+
+
+@router.post("/batch")
+def import_batch(client_email: str = Form(...), files: list[UploadFile] = File(...), db: Session = Depends(get_db)):
+    """Upload the core, branches and designations files together. Errors are emailed to the client."""
+    email = client_email.strip().lower()
+    if "@" not in email:
+        raise HTTPException(422, "Enter the client's email address")
+    payloads = []
+    for f in files:
+        payload = f.file.read(MAX_FILE_BYTES + 1)
+        if len(payload) > MAX_FILE_BYTES:
+            raise HTTPException(413, "File is too large (limit 2 MB)")
+        payloads.append((f.filename or "", payload))
+    try:
+        found = batch.read_attachments(payloads)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    if len(found) != len(payloads):
+        raise HTTPException(422, "Send .xlsx files: one each of core records, branches and designations")
+    sub = batch.receive(db, batch.open_batch(db, email), email, "Import: employee batch", found)
+    run_safe(db, sub)
+    return sub_out(sub, events=True)
+
+
+@router.get("/batch/{sid}/erp-file")
+def batch_erp_file(sid: int, db: Session = Depends(get_db)):
+    s = db.get(Submission, sid)
+    if not s or not batch.is_batch(s) or not s.staged:
+        raise HTTPException(404, "No staged batch with that id")
+    header = masterdata.spec()["columns"]
+    content = masterdata.to_xlsx(header, [[r[c] for c in header] for r in s.data["records"]])
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="erp-{s.ref}.xlsx"'})
 
 
 @router.get("/events")

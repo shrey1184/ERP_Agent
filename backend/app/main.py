@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .db import Base, engine
-from .orchestrator import poll_once
+from .orchestrator import merge_duplicates, poll_once
 from .routers.api import public, router
 
 log = logging.getLogger("poller")
@@ -25,6 +25,10 @@ def _poll_loop(stop: threading.Event) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(engine)
+    try:
+        merge_duplicates()   # tidy up duplicates that already exist
+    except Exception:
+        log.exception("duplicate merge failed")
     stop = threading.Event()
     if settings.poll_enabled:
         threading.Thread(target=_poll_loop, args=(stop,), daemon=True).start()

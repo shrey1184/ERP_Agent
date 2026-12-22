@@ -49,6 +49,13 @@ def stage_branch(data: dict) -> ErpResult:
     return ErpResult(True, record=r.json().get("record", data))
 
 
+def stage_batch(ref: str, records: list[dict]) -> str:
+    if settings.erp_mode != "mock":
+        raise NotImplementedError("Employee staging is not connected to a real ERP yet")
+    _STAGING[f"batch:{ref}"] = {"records": records}
+    return f"STG-{ref}"
+
+
 def commit_branch(branch_id: str) -> str:
     if settings.erp_mode == "mock":
         _MASTER[branch_id] = _STAGING.pop(branch_id)

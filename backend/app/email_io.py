@@ -36,10 +36,12 @@ def smtp_connect() -> smtplib.SMTP:
     return s
 
 
-def send_email(to: str, subject: str, body: str, in_reply_to: str | None = None) -> str:
+def send_email(to: str, subject: str, body: str, in_reply_to: str | None = None,
+               attachments: list[tuple[str, bytes]] | tuple = ()) -> str:
     msg_id = make_msgid(domain="branch-agent.local")
     if settings.email_mode == "mock":
-        OUTBOX.append({"message_id": msg_id, "to": to, "subject": subject, "body": body})
+        OUTBOX.append({"message_id": msg_id, "to": to, "subject": subject, "body": body,
+                       "attachments": [name for name, _ in attachments]})
         return msg_id
 
     msg = EmailMessage()
@@ -48,6 +50,9 @@ def send_email(to: str, subject: str, body: str, in_reply_to: str | None = None)
         msg["In-Reply-To"] = in_reply_to
         msg["References"] = in_reply_to
     msg.set_content(body)
+    for name, payload in attachments:
+        msg.add_attachment(payload, maintype="application",
+                           subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=name)
     with smtp_connect() as s:
         s.send_message(msg)
     return msg_id
