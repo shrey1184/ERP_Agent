@@ -11,6 +11,7 @@ from .config import settings
 from .db import SessionLocal
 from .email_io import InboundEmail, poll_mailbox
 from .graph import run_graph
+from .matching import find_same_branch, resolve_merged
 from .models import ProcessedMessage, Status, Submission
 from .parser import extract_fields
 from .template import get_template
@@ -41,17 +42,18 @@ def run_safe(db: Session, sub: Submission) -> None:
         log(db, sub, "error", f"{type(e).__name__}: {e}")
 
 
-def _find_submission(db: Session, mail: InboundEmail) -> Submission | None:
+def _find_submission(db: Session, mail: InboundEmail, fields: dict) -> Submission | None:
     m = REF_RE.search(mail.subject) or REF_RE.search(mail.body)
     if m:
         sub = db.scalar(select(Submission).where(Submission.ref == m.group(1)))
         if sub:
-            return sub
+            return resolve_merged(db, sub)
     if mail.in_reply_to:  # fallback: match on the Message-ID we sent
         for sub in db.scalars(select(Submission).where(Submission.status == Status.AWAITING_CLIENT)):
             if mail.in_reply_to in sub.outbound_ids:
                 return sub
-    return None
+    # fallback: a fresh email (no REF) about a branch this sender already has open
+    return find_same_branch(db, mail.sender, fields)
 
 
 def create_case(db: Session, client_email: str, subject: str, fields: dict,
@@ -80,7 +82,7 @@ def handle_inbound(db: Session, mail: InboundEmail) -> Submission | None:
         return None
 
     fields = extract_fields(mail, get_template())
-    sub = _find_submission(db, mail)
+    sub = _find_submission(db, mail, fields)
 
     if sub is None:
         return create_case(db, mail.sender, mail.subject, fields, "New email", mail.message_id)

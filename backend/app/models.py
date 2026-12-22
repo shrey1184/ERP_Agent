@@ -17,6 +17,7 @@ class Status:
     UPLOADED = "UPLOADED"
     ESCALATED = "ESCALATED"   # too many rounds / needs a human
     FAILED = "FAILED"
+    MERGED = "MERGED"         # duplicate, its data now lives in another case
 
 
 class Submission(Base):
